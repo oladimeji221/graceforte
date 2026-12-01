@@ -9,12 +9,25 @@ header('X-Content-Type-Options: nosniff');
 const SMTP_HOST  = 'graceforteltd.com';
 const SMTP_PORT  = 465;
 const SMTP_USER  = 'info@graceforteltd.com';
-const SMTP_PASS  = ''; // Fill with the password for info@graceforteltd.com
 
 const TO_EMAIL   = 'info@graceforteltd.com';
 const BACKUP_TO  = 'graceforteltd@gmail.com';
 const FROM_EMAIL = 'info@graceforteltd.com';
 const FROM_NAME  = 'Graceforte Website';
+
+function getSmtpPassword(): string {
+    $secretFile = dirname(__DIR__) . '/.graceforte-smtp.php';
+    if (is_readable($secretFile)) {
+        $cfg = require $secretFile;
+        if (is_string($cfg) && $cfg !== '') {
+            return $cfg;
+        }
+        if (is_array($cfg) && !empty($cfg['pass'])) {
+            return (string)$cfg['pass'];
+        }
+    }
+    return (string)(getenv('SMTP_PASS') ?: '');
+}
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -88,7 +101,8 @@ $htmlBody = '<!DOCTYPE html><html><body style="font-family: Arial, sans-serif; l
           . '</div></body></html>';
 
 function sendSmtp(string $to, string $subject, string $html, string $plain, string $replyToEmail, string $replyToName): bool {
-    if (empty(SMTP_PASS)) {
+    $smtpPass = getSmtpPassword();
+    if ($smtpPass === '') {
         return false;
     }
 
@@ -121,10 +135,10 @@ function sendSmtp(string $to, string $subject, string $html, string $plain, stri
     };
 
     if (!$expect(220)) { fclose($socket); return false; }
-    if (!$send('EHLO ' . gethostname(), 250)) { fclose($socket); return false; }
+    if (!$send('EHLO ' . (gethostname() ?: SMTP_HOST), 250)) { fclose($socket); return false; }
     if (!$send('AUTH LOGIN', 334)) { fclose($socket); return false; }
     if (!$send(base64_encode(SMTP_USER), 334)) { fclose($socket); return false; }
-    if (!$send(base64_encode(SMTP_PASS), 235)) { fclose($socket); return false; }
+    if (!$send(base64_encode($smtpPass), 235)) { fclose($socket); return false; }
 
     if (!$send('MAIL FROM:<' . SMTP_USER . '>', 250)) { fclose($socket); return false; }
     if (!$send('RCPT TO:<' . $to . '>', 250)) { fclose($socket); return false; }
@@ -137,6 +151,7 @@ function sendSmtp(string $to, string $subject, string $html, string $plain, stri
     $boundary = 'b1_' . md5((string)microtime(true));
     $headers = [
         'Date: ' . date('r'),
+        'Message-ID: <' . bin2hex(random_bytes(12)) . '@' . SMTP_HOST . '>',
         'To: <' . $to . '>',
         'From: ' . FROM_NAME . ' <' . FROM_EMAIL . '>',
         'Reply-To: ' . $replyToName . ' <' . $replyToEmail . '>',
@@ -145,19 +160,22 @@ function sendSmtp(string $to, string $subject, string $html, string $plain, stri
         'Content-Type: multipart/alternative; boundary="' . $boundary . '"',
     ];
 
-    $content = implode("\r\n", $headers) . "\r\n\r\n"
-             . "--{$boundary}\r\n"
-             . "Content-Type: text/plain; charset=UTF-8\r\n"
-             . "Content-Transfer-Encoding: 8bit\r\n\r\n"
-             . $plain . "\r\n\r\n"
-             . "--{$boundary}\r\n"
-             . "Content-Type: text/html; charset=UTF-8\r\n"
-             . "Content-Transfer-Encoding: 8bit\r\n\r\n"
-             . $html . "\r\n\r\n"
-             . "--{$boundary}--\r\n"
-             . "\r\n.\r\n";
+    $raw = implode("\r\n", $headers) . "\r\n\r\n"
+         . "--{$boundary}\r\n"
+         . "Content-Type: text/plain; charset=UTF-8\r\n"
+         . "Content-Transfer-Encoding: 8bit\r\n\r\n"
+         . $plain . "\r\n\r\n"
+         . "--{$boundary}\r\n"
+         . "Content-Type: text/html; charset=UTF-8\r\n"
+         . "Content-Transfer-Encoding: 8bit\r\n\r\n"
+         . $html . "\r\n\r\n"
+         . "--{$boundary}--";
 
-    fputs($socket, $content);
+    // Normalize line endings to CRLF and dot-stuff leading periods per RFC 5321
+    $normalized = preg_replace("/\r\n|\r|\n/", "\r\n", $raw);
+    $stuffed = preg_replace('/^\./m', '..', $normalized);
+
+    fputs($socket, $stuffed . "\r\n.\r\n");
     $ok = $expect(250);
     $send('QUIT', 221);
     fclose($socket);
