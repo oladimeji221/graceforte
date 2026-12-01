@@ -48,14 +48,15 @@ if (!empty($input['website'])) {
     exit;
 }
 
-$clean = fn($k, $max = 200) => trim(mb_substr(str_replace(["\r", "\n"], ' ', (string)($input[$k] ?? '')), 0, $max));
+$slice = fn(string $s, int $max): string => function_exists('mb_substr') ? mb_substr($s, 0, $max, 'UTF-8') : substr($s, 0, $max);
+$clean = fn(string $k, int $max = 200): string => trim($slice(str_replace(["\r", "\n"], ' ', (string)($input[$k] ?? '')), $max));
 
 $name    = $clean('name');
 $email   = filter_var(trim((string)($input['email'] ?? '')), FILTER_VALIDATE_EMAIL);
 $phone   = $clean('phone', 50);
 $company = $clean('company');
 $topic   = $clean('topic');
-$message = trim(mb_substr((string)($input['message'] ?? ''), 0, 5000));
+$message = trim($slice((string)($input['message'] ?? ''), 5000));
 
 if (!$name || !$email || !$message) {
     http_response_code(422);
